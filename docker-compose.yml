@@ -1,0 +1,109 @@
+version: '3.8'
+
+services:
+  # 后端服务
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: production
+    container_name: kms-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=sqlite:///./storage/kms.db
+      - REDIS_URL=redis://redis:6379/0
+      - SECRET_KEY=kms-development-secret-key-change-in-production
+      - DEBUG=true
+      - ENVIRONMENT=development
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+    volumes:
+      - ./storage:/app/storage
+      - ./logs:/app/logs
+    depends_on:
+      - redis
+    restart: unless-stopped
+    networks:
+      - kms-network
+
+  # 前端服务
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: production
+    container_name: kms-frontend
+    ports:
+      - "3000:80"
+    environment:
+      - REACT_APP_API_URL=http://localhost:8000/api/v1
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - kms-network
+
+  # Redis服务
+  redis:
+    image: redis:7-alpine
+    container_name: kms-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    networks:
+      - kms-network
+    command: redis-server --appendonly yes
+
+  # Celery工作进程
+  celery:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: production
+    container_name: kms-celery
+    command: celery -A src.kms.tasks.celery_app worker --loglevel=info
+    environment:
+      - DATABASE_URL=sqlite:///./storage/kms.db
+      - REDIS_URL=redis://redis:6379/0
+      - SECRET_KEY=kms-development-secret-key-change-in-production
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+    volumes:
+      - ./storage:/app/storage
+      - ./logs:/app/logs
+    depends_on:
+      - redis
+      - backend
+    restart: unless-stopped
+    networks:
+      - kms-network
+
+  # Celery监控（可选）
+  flower:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: production
+    container_name: kms-flower
+    command: celery -A src.kms.tasks.celery_app flower
+    ports:
+      - "5555:5555"
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+    depends_on:
+      - redis
+      - celery
+    restart: unless-stopped
+    networks:
+      - kms-network
+
+volumes:
+  redis_data:
+
+networks:
+  kms-network:
+    driver: bridge
